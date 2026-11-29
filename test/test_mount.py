@@ -126,3 +126,10 @@ class TestAppMerging(ServerTestBase):
         self.assertBody('foo', '/')
         self.assertStatus(200, '/test/bar')
         self.assertBody('bar', '/test/bar')
+
+    def test_merge_with_url_prefix(self):
+        self.app.merge(self.subapp, url_prefix="/api")
+        self.assertStatus(200, "/api/")
+        self.assertBody("foo", "/api/")
+        self.assertStatus(200, "/api/test/bar")
+        self.assertBody("bar", "/api/test/bar")
