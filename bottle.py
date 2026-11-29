@@ -761,14 +761,24 @@ class Bottle:
         else:
             return self._mount_wsgi(prefix, app, **options)
 
-    def merge(self, routes):
+    def merge(self, routes, url_prefix=''):
         """ Merge the routes of another :class:`Bottle` application or a list of
             :class:`Route` objects into this application. The routes keep their
             'owner', meaning that the :data:`Route.app` attribute is not
-            changed. """
+            changed.
+
+            :param routes: A :class:`Bottle` instance or list of :class:`Route` objects.
+            :param url_prefix: Optional URL path prefix to prepend to all merged routes.
+        """
         if isinstance(routes, Bottle):
             routes = routes.routes
         for route in routes:
+            if url_prefix:
+                prefix = '/' + url_prefix.strip('/')
+                rule = prefix + '/' + route.rule.lstrip('/') if route.rule.lstrip('/') else prefix + '/'
+                route = Route(route.app, rule, route.method, route.callback,
+                              name=route.name, plugins=route.plugins,
+                              skiplist=route.skiplist, **route.config)
             self.add_route(route)
 
     def install(self, plugin):
