@@ -4408,19 +4408,26 @@ def template(*args, **kwargs):
         kwargs.update(dictarg)
     adapter = kwargs.pop('template_adapter', SimpleTemplate)
     lookup = kwargs.pop('template_lookup', TEMPLATE_PATH)
-    tplid = (id(lookup), tpl)
-    if tplid not in TEMPLATES or DEBUG:
-        settings = kwargs.pop('template_settings', {})
+    settings = kwargs.pop('template_settings', {})
+    cacheable = all(type(value) in (str, bytes, int, bool, type(None))
+                    for value in settings.values())
+    setting_key = tuple(sorted((key, type(value), value)
+                               for key, value in settings.items())) if cacheable else None
+    tplid = (id(lookup), tpl, adapter, setting_key) if cacheable else None
+    if tplid is None or tplid not in TEMPLATES or DEBUG:
         if isinstance(tpl, adapter):
-            TEMPLATES[tplid] = tpl
-            if settings: TEMPLATES[tplid].prepare(**settings)
+            compiled = tpl
+            if settings: compiled.prepare(**settings)
         elif "\n" in tpl or "{" in tpl or "%" in tpl or '$' in tpl:
-            TEMPLATES[tplid] = adapter(source=tpl, lookup=lookup, **settings)
+            compiled = adapter(source=tpl, lookup=lookup, **settings)
         else:
-            TEMPLATES[tplid] = adapter(name=tpl, lookup=lookup, **settings)
-    if not TEMPLATES[tplid]:
+            compiled = adapter(name=tpl, lookup=lookup, **settings)
+        if tplid is not None: TEMPLATES[tplid] = compiled
+    else:
+        compiled = TEMPLATES[tplid]
+    if not compiled:
         abort(500, 'Template (%s) not found' % tpl)
-    return TEMPLATES[tplid].render(kwargs)
+    return compiled.render(kwargs)
 
 
 mako_template = functools.partial(template, template_adapter=MakoTemplate)

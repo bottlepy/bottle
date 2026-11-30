@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 from __future__ import with_statement
 import unittest
-from bottle import SimpleTemplate, TemplateError, view, template, touni, tob, html_quote
+import bottle
+from bottle import SimpleTemplate, TemplateError, TEMPLATES, view, template, touni, tob, html_quote
 import re, os
 import traceback
 from .tools import chdir
@@ -205,6 +206,41 @@ class TestSimpleTemplate(unittest.TestCase):
     def test_template_shortcut(self):
         result = template('start {{var}} end', var='middle')
         self.assertEqual(touni('start middle end'), result)
+
+    def test_template_settings_isolation(self):
+        source = '<main>{{value}}</main>'
+        value = '<b>unsafe</b>'
+        prior_debug = bottle.DEBUG
+        bottle.debug(False)
+        try:
+            for first_noescape in (True, False):
+                TEMPLATES.clear()
+                if first_noescape:
+                    self.assertEqual('<main><b>unsafe</b></main>', template(source, value=value, template_settings={'noescape': True}))
+                    self.assertEqual('<main>&lt;b&gt;unsafe&lt;/b&gt;</main>', template(source, value=value))
+                else:
+                    self.assertEqual('<main>&lt;b&gt;unsafe&lt;/b&gt;</main>', template(source, value=value))
+                    self.assertEqual('<main><b>unsafe</b></main>', template(source, value=value, template_settings={'noescape': True}))
+
+            @view(source, template_settings={'noescape': True})
+            def unescaped():
+                return {'value': value}
+
+            @view(source)
+            def escaped():
+                return {'value': value}
+
+            for first_noescape in (True, False):
+                TEMPLATES.clear()
+                if first_noescape:
+                    self.assertEqual('<main><b>unsafe</b></main>', unescaped())
+                    self.assertEqual('<main>&lt;b&gt;unsafe&lt;/b&gt;</main>', escaped())
+                else:
+                    self.assertEqual('<main>&lt;b&gt;unsafe&lt;/b&gt;</main>', escaped())
+                    self.assertEqual('<main><b>unsafe</b></main>', unescaped())
+        finally:
+            TEMPLATES.clear()
+            bottle.debug(prior_debug)
 
     def test_view_decorator(self):
         @view('start {{var}} end')

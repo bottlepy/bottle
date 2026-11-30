@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 import unittest
-from bottle import Jinja2Template, jinja2_template, jinja2_view, touni
+import bottle
+from bottle import Jinja2Template, TEMPLATES, jinja2_template, jinja2_view, template, touni, view
 from .tools import warn, chdir
 
 
@@ -63,6 +64,73 @@ class TestJinja2Template(unittest.TestCase):
         def test():
             return dict(var='middle')
         self.assertEqual(touni('start middle end'), test())
+
+    def test_adapter_cache_isolation(self):
+        source = '<main>{{value}}</main>'
+        value = '<b>unsafe</b>'
+        prior_debug = bottle.DEBUG
+        bottle.debug(False)
+
+        @jinja2_view(source)
+        def jinja_view():
+            return {'value': value}
+
+        @view(source)
+        def simple_view():
+            return {'value': value}
+
+        try:
+            for first_jinja in (True, False):
+                TEMPLATES.clear()
+                if first_jinja:
+                    self.assertEqual('<main><b>unsafe</b></main>', jinja2_template(source, value=value))
+                    self.assertEqual('<main>&lt;b&gt;unsafe&lt;/b&gt;</main>', template(source, value=value))
+                else:
+                    self.assertEqual('<main>&lt;b&gt;unsafe&lt;/b&gt;</main>', template(source, value=value))
+                    self.assertEqual('<main><b>unsafe</b></main>', jinja2_template(source, value=value))
+
+                TEMPLATES.clear()
+                if first_jinja:
+                    self.assertEqual('<main><b>unsafe</b></main>', jinja_view())
+                    self.assertEqual('<main>&lt;b&gt;unsafe&lt;/b&gt;</main>', simple_view())
+                else:
+                    self.assertEqual('<main>&lt;b&gt;unsafe&lt;/b&gt;</main>', simple_view())
+                    self.assertEqual('<main><b>unsafe</b></main>', jinja_view())
+        finally:
+            TEMPLATES.clear()
+            bottle.debug(prior_debug)
+
+    def test_jinja_settings_isolation(self):
+        source = '{{ load_record(record_id) }}'
+        prior_debug = bottle.DEBUG
+        bottle.debug(False)
+
+        def public_load(record_id):
+            return 'PUBLIC' if record_id == 'public' else 'UNRESTRICTED'
+
+        def tenant_load(record_id):
+            return 'TENANT_A' if record_id == 'tenant-a' else 'DENIED'
+
+        @jinja2_view(source, template_settings={'globals': {'load_record': public_load}})
+        def public_view():
+            return {'record_id': 'public'}
+
+        @jinja2_view(source, template_settings={'globals': {'load_record': tenant_load}})
+        def tenant_view():
+            return {'record_id': 'tenant-b'}
+
+        try:
+            for public_first in (True, False):
+                TEMPLATES.clear()
+                if public_first:
+                    self.assertEqual('PUBLIC', public_view())
+                    self.assertEqual('DENIED', tenant_view())
+                else:
+                    self.assertEqual('DENIED', tenant_view())
+                    self.assertEqual('PUBLIC', public_view())
+        finally:
+            TEMPLATES.clear()
+            bottle.debug(prior_debug)
 
 
 try:
