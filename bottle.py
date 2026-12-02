@@ -4138,6 +4138,14 @@ class SimpleTemplate(BaseTemplate):
                 escape_func=html_escape,
                 noescape=False,
                 syntax=None, **ka):
+        """ Prepare the template for rendering.
+
+            :param escape_func: Function used to escape ``{{...}}`` expressions.
+            :param noescape: If true, invert escaping behavior for expressions.
+            :param syntax: Space-separated string of five parser tokens
+                (``block_start block_close line_start inline_start inline_end``).
+                Defaults to ``'<% %> % {{ }}'``.
+        """
         self.cache = {}
         enc = self.encoding
         self._str = lambda x: touni(x, enc)
@@ -4401,7 +4409,8 @@ def template(*args, **kwargs):
     Get a rendered template as a string iterator.
     You can use a name, a filename or a template string as first parameter.
     Template rendering arguments can be passed as dictionaries
-    or directly (as keyword arguments).
+    or directly (as keyword arguments). Adapter options such as ``syntax``
+    can be passed via ``template_settings``.
     """
     tpl = args[0] if args else None
     for dictarg in args[1:]:
