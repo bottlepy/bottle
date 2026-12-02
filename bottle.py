@@ -1002,8 +1002,11 @@ class Bottle:
         # TODO: Handle these explicitly in handle() or make them iterable.
         if isinstance(out, HTTPError):
             out.apply(response)
-            out = self.error_handler.get(out.status_code,
-                                         self.default_error_handler)(out)
+            try:
+                out = self.error_handler.get(out.status_code,
+                                             self.default_error_handler)(out)
+            except HTTPResponse as E:
+                out = E
             return self._cast(out)
         if isinstance(out, HTTPResponse):
             out.apply(response)
