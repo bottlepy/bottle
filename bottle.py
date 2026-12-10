@@ -2814,7 +2814,7 @@ def static_file(filename, root,
     ims = getenv('HTTP_IF_MODIFIED_SINCE')
     if ims and not inm:
         ims = parse_date(ims.split(";")[0].strip()) or 0
-        if ims >= stats.st_mtime:
+        if ims >= int(stats.st_mtime):
             return HTTPResponse(status=304, **headers)
 
     body = '' if request.method == 'HEAD' else open(filename, 'rb')
