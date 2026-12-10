@@ -110,6 +110,25 @@ class TestSendFile(unittest.TestCase):
         request.environ['HTTP_IF_MODIFIED_SINCE'] = bottle.http_date(100)
         self.assertEqual(open(__file__,'rb').read(), static_file(basename, root=root).body.read())
 
+    def test_ims_subsecond_mtime(self):
+        """ SendFile: If-Modified-Since with sub-second file mtime"""
+        fp, fn = tempfile.mkstemp()
+        os.close(fp)
+        try:
+            os.utime(fn, (1700000000.5, 1700000000.5))
+            res = static_file(os.path.basename(fn), root=os.path.dirname(fn))
+            self.assertEqual(200, res.status_code)
+            res.body.close()
+            request.environ['HTTP_IF_MODIFIED_SINCE'] = res.headers['Last-Modified']
+            res = static_file(os.path.basename(fn), root=os.path.dirname(fn))
+            self.assertEqual(304, res.status_code)
+            request.environ['HTTP_IF_MODIFIED_SINCE'] = bottle.http_date(1699999999)
+            res = static_file(os.path.basename(fn), root=os.path.dirname(fn))
+            self.assertEqual(200, res.status_code)
+            res.body.close()
+        finally:
+            os.unlink(fn)
+
     def test_ims_empty(self):
         """ SendFile: Empty If-Modified-Since"""
         request.environ['HTTP_IF_MODIFIED_SINCE'] = ''
