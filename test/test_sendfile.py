@@ -110,6 +110,11 @@ class TestSendFile(unittest.TestCase):
         request.environ['HTTP_IF_MODIFIED_SINCE'] = bottle.http_date(100)
         self.assertEqual(open(__file__,'rb').read(), static_file(basename, root=root).body.read())
 
+    def test_ims_roundtrip(self):
+        last_modified = static_file(basename, root=root).headers["Last-Modified"]
+        request.environ['HTTP_IF_MODIFIED_SINCE'] = last_modified
+        self.assertEqual(304, static_file(basename, root=root).status_code)
+
     def test_ims_empty(self):
         """ SendFile: Empty If-Modified-Since"""
         request.environ['HTTP_IF_MODIFIED_SINCE'] = ''
