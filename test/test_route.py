@@ -2,17 +2,6 @@ import functools
 import unittest
 import bottle
 from .tools import api
-from bottle import _re_flatten
-
-
-class TestReFlatten(unittest.TestCase):
-
-    def test_re_flatten(self):
-        self.assertEqual(_re_flatten(r"(?:aaa)(_bbb)"), '(?:aaa)(?:_bbb)')
-        self.assertEqual(_re_flatten(r"(aaa)(_bbb)"), '(?:aaa)(?:_bbb)')
-        self.assertEqual(_re_flatten(r"aaa)(_bbb)"), 'aaa)(?:_bbb)')
-        self.assertEqual(_re_flatten(r"aaa(_bbb)"), 'aaa(?:_bbb)')
-        self.assertEqual(_re_flatten(r"aaa_bbb"), 'aaa_bbb')
 
 
 class TestRoute(unittest.TestCase):

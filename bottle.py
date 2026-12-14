@@ -250,11 +250,11 @@ class RouteBuildError(RouteError):
 
 
 def _re_flatten(p):
-    """ Turn all capturing groups in a regular expression pattern into
+    """ Turn all symbolic groups in a regular expression pattern into
         non-capturing groups. """
     if '(' not in p:
         return p
-    return re.sub(r'(\\*)(\(\?P<[^>]+>|\((?!\?))', lambda m: m.group(0) if
+    return re.sub(r'(\\*)(\(\?P<[^>]+>)', lambda m: m.group(0) if
                   len(m.group(1)) % 2 else m.group(1) + '(?:', p)
 
 
@@ -287,8 +287,7 @@ class Router:
         #: If true, static routes are no longer checked first.
         self.strict_order = strict
         self.filters = {
-            're': lambda conf: (_re_flatten(conf or self.default_pattern),
-                                None, None),
+            're': lambda conf: (conf or self.default_pattern, None, None),
             'int': lambda conf: (r'-?\d+', int, lambda x: str(int(x))),
             'float': lambda conf: (r'-?[\d.]+', float, lambda x: str(float(x))),
             'path': lambda conf: (r'.+?', None, None)
@@ -343,7 +342,9 @@ class Router:
                 if not key:
                     key = 'anon%d' % len(anons)
                     anons.append(key)
-                pattern += '(?P<%s>%s)' % (key, mask)
+                if '(?P<' in mask:
+                    raise RouteSyntaxError(f"Route patterns must not contain symbolic groups: {mask!r}")
+                pattern += f'(?P<{key}>{mask})'
                 keys.append(key)
                 if in_filter: filters.append((key, in_filter))
                 builder.append((key, out_filter or str))
@@ -403,16 +404,18 @@ class Router:
         self._compile(method)
 
     def _compile(self, method):
+        """ Compile dynamic routes into larger mega-patterns to speed up matching """
         all_rules = self.dyna_routes[method]
         comborules = self.dyna_regexes[method] = []
-        maxgroups = self._MAX_GROUPS_PER_PATTERN
-        for x in range(0, len(all_rules), maxgroups):
-            some = all_rules[x:x + maxgroups]
-            combined = (flatpat for (_, flatpat, _, _) in some)
-            combined = '|'.join('(^%s$)' % flatpat for flatpat in combined)
-            combined = re.compile(combined).match
-            rules = [(target, getargs) for (_, _, target, getargs) in some]
-            comborules.append((combined, rules))
+        for x in range(0, len(all_rules), self._MAX_GROUPS_PER_PATTERN):
+            patterns, rules, groupcount = [], {}, 1
+            for name, flatpat, target, getargs in all_rules[x:x + self._MAX_GROUPS_PER_PATTERN]:
+                patterns.append(f'({flatpat})')
+                # Index route details by the expected lastindex of the mega-pattern match
+                rules[groupcount] = (target, getargs)
+                groupcount += re.compile(flatpat).groups + 1
+            # Combine flattened route patterns into a single mega-pattern
+            comborules.append((re.compile(f"^(?:{'|'.join(patterns)})$").match, rules))
 
     def build(self, _name, *anons, **query):
         """ Build an URL by filling the wildcards in a rule. """
@@ -441,7 +444,7 @@ class Router:
             elif (dyna_rules := self.dyna_regexes.get(method)):
                 for combined, rules in dyna_rules:
                     if match := combined(path):
-                        target, getargs = rules[match.lastindex - 1]
+                        target, getargs = rules[match.lastindex]
                         return target, getargs(path) if getargs else {}
 
         # No matching route found. Collect alternative methods for 405 response

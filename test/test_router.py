@@ -78,6 +78,23 @@ class TestRouter(unittest.TestCase):
         self.assertMatches('/<id:path>/:f', '/a/b', id='a', f='b')
         self.assertMatches('/<id:path>', '/a', id='a')
 
+    def testReFilter(self):
+        self.assertMatches('/<m:re:\\d+>', '/555', m='555')
+        self.assertMatches('/<m:re:[a-z]+>', '/a', m='a')
+
+        self.assertRaises(bottle.HTTPError, self.match, '/555x')
+        self.assertRaises(bottle.HTTPError, self.match, '/x555')
+
+    def testReFilterWithGroups(self):
+        """ Capturing groups within a wildcard pattern are fine, and should
+        not break the mega-pattern created internally. """
+        self.assertMatches('/<m:re:(a|b)>', '/a', m='a')
+        self.assertMatches('/<x:re:(c|d)>', '/c', x='c')
+
+    def testNoSymbolicGroups(self):
+        """ Wildcard patterns cannot contain capturing groups. """
+        self.assertRaises(bottle.RouteSyntaxError, self.r.add, '/<foo:re:(?P<foo>x)>', 'GET', 'foo')
+
     def testAnonWildcard(self):
         self.assertMatches('/anon/<>', '/anon/whatever')
         self.assertMatches('/anonfilter/<:int>', '/anonfilter/5')
