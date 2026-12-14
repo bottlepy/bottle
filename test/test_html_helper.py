@@ -21,3 +21,10 @@ class TestHttpUtils(unittest.TestCase):
                  ('I\'m in space!!!', {})]
         )
 
+        self.assertEqual(_parse_http_header('text/xml; foo=bar; baz'),[('text/xml', {"foo": "bar", "baz":""})])
+        self.assertEqual(_parse_http_header('text/xml; foo=bar; baz;'),[('text/xml', {"foo": "bar", "baz":""})])
+        self.assertEqual(_parse_http_header('text/xml; foo=bar; =baz;'),[('text/xml', {"foo": "bar", "":"baz"})])
+        self.assertEqual(_parse_http_header('text/xml; foo="bar"; baz'),[('text/xml', {"foo": "bar", "baz":""})])
+        self.assertEqual(_parse_http_header('text/xml; foo="bar"; baz;'),[('text/xml', {"foo": "bar", "baz":""})])
+        self.assertEqual(_parse_http_header('text/xml; foo="bar"; =baz;'),[('text/xml', {"foo": "bar", "":"baz"})])
+

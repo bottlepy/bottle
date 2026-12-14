@@ -2909,8 +2909,10 @@ _hsplit = re.compile('(?:(?:"((?:[^"\\\\]|\\\\.)*)")|([^;,=]+))([;,=]?)').findal
 
 
 def _parse_http_header(h):
-    """ Parses a typical multi-valued and parametrised HTTP header (e.g. Accept headers) and returns a list of values
-        and parameters. For non-standard or broken input, this implementation may return partial results.
+    """ Parses a typical multi-valued and parametrized HTTP header (e.g. Accept headers)
+    and returns a list of values and parameters. For non-standard or broken input, this
+    implementation may return partial results.
+
     :param h: A header string (e.g. ``text/html,text/plain;q=0.9,*/*;q=0.8``)
     :return: List of (value, params) tuples. The second element is a (possibly empty) dict.
     """
@@ -2920,8 +2922,10 @@ def _parse_http_header(h):
             parts = value.split(';')
             values.append((parts[0].strip(), {}))
             for attr in parts[1:]:
-                name, value = attr.split('=', 1)
-                values[-1][1][name.strip().lower()] = value.strip()
+                name, sep, value = attr.partition('=')
+                name = name.strip().lower()
+                if name or sep:
+                    values[-1][1][name] = value.strip() if value else ""
     else:
         lop, key, attrs = ',', None, {}
         for quoted, plain, tok in _hsplit(h):
@@ -2934,7 +2938,7 @@ def _parse_http_header(h):
                     key = value
                 else:
                     attrs[value.strip().lower()] = ''
-            elif lop == '=' and key:
+            elif lop == '=' and key is not None:
                 attrs[key.strip().lower()] = value
                 key = None
             lop = tok
