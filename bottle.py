@@ -2917,8 +2917,11 @@ def _parse_http_header(h):
             parts = value.split(';')
             values.append((parts[0].strip(), {}))
             for attr in parts[1:]:
-                name, value = attr.split('=', 1)
-                values[-1][1][name.strip().lower()] = value.strip()
+                attr = attr.strip()
+                if not attr:
+                    continue
+                name, sep, value = attr.partition('=')
+                values[-1][1][name.strip().lower()] = value.strip() if sep else ''
     else:
         lop, key, attrs = ',', None, {}
         for quoted, plain, tok in _hsplit(h):
