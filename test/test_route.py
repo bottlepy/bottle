@@ -13,6 +13,10 @@ class TestReFlatten(unittest.TestCase):
         self.assertEqual(_re_flatten(r"aaa)(_bbb)"), 'aaa)(?:_bbb)')
         self.assertEqual(_re_flatten(r"aaa(_bbb)"), 'aaa(?:_bbb)')
         self.assertEqual(_re_flatten(r"aaa_bbb"), 'aaa_bbb')
+        self.assertEqual(_re_flatten(r"[a-z0-9().-]+"), r"[a-z0-9().-]+")
+        self.assertEqual(_re_flatten(r"[a-z()]+(foo)"), r"[a-z()]+(?:foo)")
+        self.assertEqual(_re_flatten(r"[]()](foo)"), r"[]()](?:foo)")
+        self.assertEqual(_re_flatten(r"\((foo)"), r"\((?:foo)")
 
 
 class TestRoute(unittest.TestCase):
