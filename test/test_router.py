@@ -93,6 +93,10 @@ class TestRouter(unittest.TestCase):
         self.assertMatches('/func2(:param#(foo|bar)#)', '/func2(bar)', param='bar')
         self.assertRaises(bottle.HTTPError, self.match, '/func2(baz)')
 
+    def testParenthesesInCharacterClass(self):
+        self.assertMatches('/item/<id:re:[a-z0-9().-]+>', '/item/abc', id='abc')
+        self.assertRaises(bottle.HTTPError, self.match, '/item/a:b')
+
     def testErrorInPattern(self):
         self.assertRaises(Exception, self.assertMatches, '/:bug#(#/', '/foo/')
         self.assertRaises(Exception, self.assertMatches, '/<:re:(>/', '/foo/')

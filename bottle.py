@@ -254,8 +254,45 @@ def _re_flatten(p):
         non-capturing groups. """
     if '(' not in p:
         return p
-    return re.sub(r'(\\*)(\(\?P<[^>]+>|\((?!\?))', lambda m: m.group(0) if
-                  len(m.group(1)) % 2 else m.group(1) + '(?:', p)
+    result = []
+    i = 0
+    while i < len(p):
+        char = p[i]
+        if char == '\\':
+            result.append(p[i:i + 2])
+            i += 2
+        elif char == '[':
+            # Skip character classes: parentheses inside them are literal.
+            end = i + 1
+            if end < len(p) and p[end] == '^':
+                end += 1
+            if end < len(p) and p[end] == ']':
+                end += 1
+            while end < len(p):
+                if p[end] == '\\':
+                    end += 2
+                elif p[end] == ']':
+                    end += 1
+                    break
+                else:
+                    end += 1
+            result.append(p[i:end])
+            i = end
+        elif char == '(' and p.startswith('(?P<', i):
+            end = p.find('>', i + 4)
+            if end > i + 4:
+                result.append('(?:')
+                i = end + 1
+            else:
+                result.append(char)
+                i += 1
+        elif char == '(' and not p.startswith('(?', i):
+            result.append('(?:')
+            i += 1
+        else:
+            result.append(char)
+            i += 1
+    return ''.join(result)
 
 
 class Router:
