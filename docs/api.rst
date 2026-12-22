@@ -187,8 +187,8 @@ You can write your own adapter for your favourite template engine or use one of 
 Class                      URL                                  Decorator              Render function
 ========================   ==================================   ====================   ========================
 :class:`SimpleTemplate`    :doc:`stpl`                          :func:`view`           :func:`template`
-:class:`MakoTemplate`      https://www.makotemplates.org         :func:`mako_view`      :func:`mako_template`
-:class:`CheetahTemplate`   https://www.cheetahtemplate.org/      :func:`cheetah_view`   :func:`cheetah_template`
+:class:`MakoTemplate`      https://www.makotemplates.org        :func:`mako_view`      :func:`mako_template`
+:class:`CheetahTemplate`   https://www.cheetahtemplate.org/     :func:`cheetah_view`   :func:`cheetah_template`
 :class:`Jinja2Template`    https://jinja.palletsprojects.com/   :func:`jinja2_view`    :func:`jinja2_template`
 ========================   ==================================   ====================   ========================
 
