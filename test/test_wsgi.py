@@ -197,6 +197,31 @@ class TestErrorHandling(ServerTestBase):
         self.assertBody("500 Internal Server Error", '/500')
         self.assertBody("999 Unknown", '/999')
 
+    def test_error_handler_redirect(self):
+        @bottle.error(404)
+        def catch_404(err):
+            bottle.redirect('/target')
+
+        env = {'SERVER_PROTOCOL': 'HTTP/1.1'}
+        self.assertStatus(303, '/missing', env=env)
+        self.assertHeader('Location', 'http://127.0.0.1/target', '/missing', env=env)
+
+    def test_error_handler_http_response(self):
+        @bottle.error(403)
+        def catch_403(err):
+            bottle.abort(401, 'unauthorized')
+
+        @bottle.error(401)
+        def catch_401(err):
+            return 'handled 401'
+
+        @bottle.route('/deny')
+        def deny():
+            bottle.abort(403)
+
+        self.assertStatus(401, '/deny')
+        self.assertBody('handled 401', '/deny')
+
 
 class CloseableBody:
 
