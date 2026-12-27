@@ -88,7 +88,7 @@ import http.client as httplib
 import _thread as thread
 from urllib.parse import urljoin, SplitResult as UrlSplitResult
 from urllib.parse import urlencode, quote as urlquote, unquote as urlunquote
-from http.cookies import SimpleCookie, Morsel, CookieError
+from http.cookies import BaseCookie, Morsel, CookieError, _unquote as _cookie_unquote_legacy
 from collections.abc import MutableMapping as DictMixin
 from types import ModuleType as new_module
 import pickle
@@ -748,7 +748,7 @@ class Bottle:
             application, install them separately.
 
             While it is possible to use path wildcards within the prefix path
-            (:class:`Bottle` childs only), it is highly discouraged.
+            (:class:`Bottle` children only), it is highly discouraged.
 
             The prefix path must end with a slash. If you want to access the
             root of the child application via `/prefix` in addition to
@@ -1166,11 +1166,17 @@ class BaseRequest:
 
     @DictProperty('environ', 'bottle.request.cookies', read_only=True)
     def cookies(self):
-        """ Cookies parsed into a :class:`FormsDict`. Signed cookies are NOT
-            decoded. Use :meth:`get_cookie` if you expect signed cookies. """
-        cookie_header = _wsgi_recode(self.environ.get('HTTP_COOKIE', ''))
-        cookies = SimpleCookie(cookie_header).values()
-        return FormsDict((c.key, c.value) for c in cookies)
+        """ Cookies parsed into a :class:`FormsDict`. Signed cookies are NOT decoded.
+            Use :meth:`get_cookie` if you expect signed cookies. Clients with broken
+            cookies are treated as if they have mo cookies at all. """
+        try:
+            cookie_header = _wsgi_recode(self.environ.get('HTTP_COOKIE', ''))
+            cookies = _QuotedCookies(cookie_header).values()
+            return FormsDict((c.key, c.value) for c in cookies)
+        except (UnicodeDecodeError, CookieError):
+            # Avoid locking out clients with invalid cookies forever, just pretend
+            # they have lost their cookies.
+            return FormsDict()
 
     def get_cookie(self, key, default=None, secret=None, digestmod=hashlib.sha256):
         """ Return the content of a cookie. To read a `Signed Cookie`, the
@@ -1590,6 +1596,29 @@ class HeaderProperty:
         del obj[self.name]
 
 
+class _QuotedCookies(BaseCookie):
+    """Pythons SimpleCookie implementation fails to deal with codepoints > 256 and follows
+    obsolete RFCs, so we replace its non-standard quoting behavior with percent-encoding."""
+
+    def value_decode(self, val):
+        if not val:
+            return "", ""
+        # Fallback for legacy quoting, remove in future versions
+        if val[0] == val[-1] == '"':
+            unquoted = _cookie_unquote_legacy(val)
+            return unquoted, urlquote(unquoted, "!#$&'*+-.^_`|~:")
+        try:
+            return urlunquote(val, errors="strict"), val
+        except UnicodeDecodeError:
+            # Fallback for legacy cookies that contain a literal % but
+            # no other character that triggered quoting.
+            return val, val
+
+    def value_encode(self, val):
+        strval = str(val)
+        return strval, urlquote(strval, "!#$&'*+-.^_`|~:")
+
+
 class BaseResponse:
     """ Storage class for a response body as well as headers and cookies.
 
@@ -1644,7 +1673,7 @@ class BaseResponse:
         copy._status = self._status
         copy._headers = dict((k, v[:]) for (k, v) in self._headers.items())
         if self._cookies:
-            cookies = copy._cookies = SimpleCookie()
+            cookies = copy._cookies = _QuotedCookies()
             for k, v in self._cookies.items():
                 cookies[k] = v.value
                 cookies[k].update(v)  # also copy cookie attributes
@@ -1739,12 +1768,13 @@ class BaseResponse:
         for name, values in headers.items():
             if name in remove: continue
             for value in values:
-                out.append((name, value if value.isascii() else value.encode('utf8', 'surrogateescape').decode('latin1')))
+                out.append((name, value if value.isascii() else value.encode('utf-8', 'surrogateescape').decode('latin1')))
         if 'Content-Type' not in headers and 'Content-Type' not in remove:
             out.append(('Content-Type', self.default_content_type))
         if self._cookies:
             for c in self._cookies.values():
-                out.append(('Set-Cookie', c.OutputString()))
+                value = c.OutputString()
+                out.append(('Set-Cookie', value if value.isascii() else value.encode('utf-8', 'surrogateescape').decode('latin1')))
         return out
 
     content_type = HeaderProperty('Content-Type')
@@ -1802,7 +1832,7 @@ class BaseResponse:
             save, not to store secret information at client side.
         """
         if not self._cookies:
-            self._cookies = SimpleCookie()
+            self._cookies = _QuotedCookies()
 
         # Monkey-patch Cookie lib to support 'SameSite' parameter
         # https://tools.ietf.org/html/draft-west-first-party-cookies-07#section-4.1
