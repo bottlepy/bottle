@@ -2917,8 +2917,16 @@ def _parse_http_header(h):
             parts = value.split(';')
             values.append((parts[0].strip(), {}))
             for attr in parts[1:]:
-                name, value = attr.split('=', 1)
-                values[-1][1][name.strip().lower()] = value.strip()
+                if '=' in attr:
+                    name, value = attr.split('=', 1)
+                else:
+                    # Flag attribute or trailing ';', as in the quoted
+                    # path below: keep it with an empty value instead of
+                    # crashing on broken input.
+                    name, value = attr, ''
+                name = name.strip().lower()
+                if name:
+                    values[-1][1][name] = value.strip()
     else:
         lop, key, attrs = ',', None, {}
         for quoted, plain, tok in _hsplit(h):
