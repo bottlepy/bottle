@@ -2649,6 +2649,9 @@ class ResourceManager:
                     return fpath
             if self.cachemode == 'all':
                 self.cache[name] = None
+            else:
+                self.cache.pop(name, None)
+            return None
         return self.cache[name]
 
     def open(self, name, mode='r', *args, **kwargs):

@@ -95,3 +95,38 @@ class TestResourceManager(unittest.TestCase):
         rm.add_path(__file__)
         fp = rm.open(__file__)
         self.assertEqual(fp.read(), open(__file__).read())
+
+    def test_lookup_cachemode_missing(self):
+        for mode in ('all', 'found', 'none'):
+            rm = ResourceManager(cachemode=mode)
+            rm.add_path(__file__)
+            self.assertIsNone(rm.lookup('notexist.txt'))
+            self.assertRaises(IOError, rm.open, 'notexist.txt')
+            self.assertEqual(__file__, rm.lookup(os.path.basename(__file__)))
+            if mode == 'all':
+                self.assertIn('notexist.txt', rm.cache)
+                self.assertIsNone(rm.cache['notexist.txt'])
+            else:
+                self.assertNotIn('notexist.txt', rm.cache)
+
+    def test_lookup_debug_evicts_deleted_file(self):
+        import bottle
+        import shutil
+        import tempfile
+
+        tempdir = tempfile.mkdtemp()
+        old_debug = bottle.DEBUG
+        try:
+            fpath = os.path.join(tempdir, 'temp.txt')
+            with open(fpath, 'w') as fp:
+                fp.write('hello')
+            rm = ResourceManager(cachemode='found')
+            rm.add_path(tempdir + os.sep)
+            self.assertEqual(fpath, rm.lookup('temp.txt'))
+            os.remove(fpath)
+            bottle.DEBUG = True
+            self.assertIsNone(rm.lookup('temp.txt'))
+            self.assertNotIn('temp.txt', rm.cache)
+        finally:
+            bottle.DEBUG = old_debug
+            shutil.rmtree(tempdir)
