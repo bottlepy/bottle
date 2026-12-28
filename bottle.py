@@ -4445,7 +4445,11 @@ def template(*args, **kwargs):
         kwargs.update(dictarg)
     adapter = kwargs.pop('template_adapter', SimpleTemplate)
     lookup = kwargs.pop('template_lookup', TEMPLATE_PATH)
-    tplid = (id(lookup), tpl)
+    if isinstance(lookup, str):
+        lookup = (os.path.abspath(lookup),)
+        tplid = (lookup, tpl)
+    else:
+        tplid = (id(lookup), tpl)
     if tplid not in TEMPLATES or DEBUG:
         settings = kwargs.pop('template_settings', {})
         if isinstance(tpl, adapter):

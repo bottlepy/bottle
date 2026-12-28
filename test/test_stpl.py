@@ -13,6 +13,9 @@ class TestSimpleTemplate(unittest.TestCase):
             tpl = SimpleTemplate(tpl, lookup=[os.path.join(os.path.dirname(__file__), 'views')])
         self.assertEqual(touni(to), tpl.render(*args, **vars))
 
+    def test_string_lookup(self):
+        with chdir(__file__):
+            self.assertEqual(template('stpl_simple', template_lookup='./views/', var='var'), 'start var end\n')
     def test_string(self):
         """ Templates: Parse string"""
         self.assertRenders('start {{var}} end', 'start var end', var='var')
