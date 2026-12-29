@@ -97,6 +97,8 @@ Both the ``%`` and the ``<%`` tokens are only recognized if they are the first n
   \<% Another line that starts with a token but is rendered as text.
   {{'\\%'}} this line starts with an escaped token.
 
+If you find yourself needing to escape a lot, consider using :ref:`custom tokens <stpl-custom-tokens>`.
+
 
 Whitespace Control
 -----------------------
@@ -128,6 +130,30 @@ This time the rendered template looks like this::
   <div><span>content</span></div>
 
 This only works directly in front of code segments. In all other places you can control the whitespace yourself and don't need any special syntax.
+
+.. _stpl-custom-tokens:
+
+Custom Tokens
+-------------
+
+By default, :class:`SimpleTemplate` uses ``<%`` and ``%>`` for code blocks, ``%`` for code lines, and ``{{`` and ``}}`` for inline expressions. These tokens can conflict with client-side template engines such as Underscore.js (``<%= ... %>``) or Vue.js (``{{ ... }}``).
+
+You can override the default tokens with the ``syntax`` parameter. It accepts a space-separated string of five tokens in the order ``block_start block_close line_start inline_start inline_end`` (default: ``'<% %> % {{ }}'``):
+
+.. code-block:: pycon
+
+   >>> tpl = SimpleTemplate('<%= client %> {| server |}', syntax='{% %} % {| |}')
+   >>> tpl.render(server='ok')
+   '<%= client %> ok'
+
+When using :func:`template` or :func:`view`, pass ``syntax`` inside ``template_settings``:
+
+.. code-block:: pycon
+
+   >>> template('{{vue}} {|bottle|}', bottle='ok', template_settings={'syntax': '<% %> % {| |}'})
+   '{{vue}} ok'
+
+To change the syntax globally for all :class:`SimpleTemplate` instances, call ``SimpleTemplate.global_config('syntax', '{% %} % {| |}')``.
 
 Template Functions
 ==================

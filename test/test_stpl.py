@@ -237,6 +237,13 @@ class TestSimpleTemplate(unittest.TestCase):
         tpl = "% m = 'x' if True else 'y'\n{{m}}"
         self.assertRenders(tpl, 'x')
 
+    def test_custom_syntax(self):
+        tpl = SimpleTemplate('<%= client %> {| server |}', syntax='{% %} % {| |}')
+        self.assertEqual(touni('<%= client %> ok'), tpl.render(server='ok'))
+        rendered = template('{{vue}} {|bottle|}', bottle='ok',
+                            template_settings={'syntax': '<% %> % {| |}'})
+        self.assertEqual(touni('{{vue}} ok'), rendered)
+
 
 class TestSTPLDir(unittest.TestCase):
     def fix_ident(self, string):
