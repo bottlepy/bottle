@@ -2100,7 +2100,18 @@ class MultiDict(DictMixin):
     """
 
     def __init__(self, *a, **k):
-        self.dict = {key: [value] for key, value in dict(*a, **k).items()}
+        self.dict = {}
+        for arg in a:
+            if isinstance(arg, MultiDict):
+                items = arg.allitems()
+            elif hasattr(arg, 'keys'):
+                items = ((key, arg[key]) for key in arg.keys())
+            else:
+                items = arg
+            for key, value in items:
+                self.append(key, value)
+        for key, value in k.items():
+            self.append(key, value)
 
     def __len__(self):
         return len(self.dict)

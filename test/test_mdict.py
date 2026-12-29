@@ -45,3 +45,16 @@ class TestMultiDict(unittest.TestCase):
         d['lower'] = 'lower'
         self.assertEqual(d.get('upper'), 'UPPER')
         self.assertEqual(d.get('LOWER'), 'lower')
+
+    def test_init_preserves_duplicate_keys(self):
+        """ Constructor keeps all values for repeated keys, like update() """
+        m = MultiDict([('a', 1), ('a', 2), ('b', 3)])
+        self.assertEqual([1, 2], m.getall('a'))
+        self.assertEqual(2, m['a'])
+        self.assertEqual([('a', 1), ('a', 2), ('b', 3)],
+                         list(m.iterallitems()))
+        # Copying another MultiDict keeps every value, too
+        self.assertEqual([1, 2], MultiDict(m).getall('a'))
+        # Plain dicts and keyword arguments still work as before
+        self.assertEqual([5], MultiDict({'a': 5}).getall('a'))
+        self.assertEqual([5], MultiDict(a=5).getall('a'))
