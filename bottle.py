@@ -747,7 +747,8 @@ class Bottle:
 
             Plugins from the parent application are not applied to the routes
             of the mounted child application. If you need plugins in the child
-            application, install them separately.
+            application, install them separately. Hooks on child applications
+            are not triggered, install them to the root application. 
 
             While it is possible to use path wildcards within the prefix path
             (:class:`Bottle` children only), it is highly discouraged.
@@ -770,7 +771,7 @@ class Bottle:
         """ Merge the routes of another :class:`Bottle` application or a list of
             :class:`Route` objects into this application. The routes keep their
             'owner', meaning that the :data:`Route.app` attribute is not
-            changed. """
+            changed. For plugin or hook behavior, see :meth:`mount`. """
         if isinstance(routes, Bottle):
             routes = routes.routes
         for route in routes:
