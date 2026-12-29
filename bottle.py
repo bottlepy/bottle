@@ -646,7 +646,9 @@ class Bottle:
                 Executed once before each request. The request context is
                 available, but no routing has happened yet.
             after_request
-                Executed once after each request regardless of its outcome.
+                Executed once after each request, even if the request failed. You can
+                change :data:`response` status, headers or cookies here, or raise
+                :class:`HTTPResponse` to completely replace the response.
             app_reset
                 Called whenever :meth:`Bottle.reset` is called.
         """
@@ -939,7 +941,18 @@ class Bottle:
     def default_error_handler(self, res):
         return tob(template(ERROR_PAGE_TEMPLATE, e=res, template_settings=dict(name='__ERROR_PAGE_TEMPLATE')))
 
+    def _unrwap(self, out):
+        while isinstance(out, HTTPResponse):
+            out.apply(response)
+            if isinstance(out, HTTPError):
+                out = self.error_handler.get(
+                    out.status_code, self.default_error_handler
+                )(out)
+            out = out.body
+        return out
+
     def _handle(self, environ):
+        """ Handle a single request"""
         path = environ['bottle.raw_path'] = environ['PATH_INFO']
         environ['PATH_INFO'] = _wsgi_recode(path)
 
@@ -955,17 +968,14 @@ class Bottle:
                 environ['route.handle'] = route
                 environ['bottle.route'] = route
                 environ['route.url_args'] = args
-                out = route.call(**args)
+                out = self._cast(route.call(**args))
             except HTTPResponse as E:
-                out = E
+                out = self._cast(E)
             finally:
-                if isinstance(out, HTTPResponse):
-                    out.apply(response)
                 try:
                     self.trigger_hook('after_request')
                 except HTTPResponse as E:
-                    out = E
-                    out.apply(response)
+                    out = self._cast(E)
         except (KeyboardInterrupt, SystemExit, MemoryError):
             raise
         except Exception as E:
@@ -975,16 +985,17 @@ class Bottle:
             environ['wsgi.errors'].write(stacktrace)
             environ['wsgi.errors'].flush()
             environ['bottle.exc_info'] = sys.exc_info()
-            out = HTTPError(500, "Internal Server Error", E, stacktrace)
-            out.apply(response)
+            out = self._cast(HTTPError(500, "Internal Server Error", E, stacktrace))
 
-        return out
+        return response.status_line, response.headerlist, out
 
     def _cast(self, out, peek=None):
-        """ Try to convert the parameter into something WSGI compatible and set
-            correct HTTP headers when possible.
+        """ Try to convert the parameter into a WSGI compatible response body value and
+            update response HTTP headers if possible. This also unwraps and applies
+            HTTPResponse and calls error handlers for HTTPError.
+
             Support: False, bytes/bytearray, str, dict, HTTPResponse, HTTPError,
-            file-like, iterable of bytes/bytearray or str instances.
+            file-like, iterable of bytes/bytearray or str instances, and more.
         """
 
         # Empty output is done here
@@ -1002,15 +1013,15 @@ class Bottle:
             response._setdefault_header('Content-Length', len(out))
             return [out]
         # HTTPError or HTTPException (recursive, because they may wrap anything)
-        # TODO: Handle these explicitly in handle() or make them iterable.
-        if isinstance(out, HTTPError):
-            out.apply(response)
-            out = self.error_handler.get(out.status_code,
-                                         self.default_error_handler)(out)
-            return self._cast(out)
         if isinstance(out, HTTPResponse):
             out.apply(response)
-            return self._cast(out.body)
+            if isinstance(out, HTTPError):
+                out = self.error_handler.get(
+                    out.status_code, self.default_error_handler
+                )(out)
+            else:
+                out = out.body
+            return self._cast(out)
 
         # File-like objects.
         if hasattr(out, 'read'):
@@ -1055,23 +1066,23 @@ class Bottle:
 
     def wsgi(self, environ, start_response):
         """ The bottle WSGI-interface. """
-        out = None
+        body = None
         try:
-            out = self._cast(self._handle(environ))
+            status, headerlist, body = self._handle(environ)
             # rfc2616 section 4.3
-            if response._status[0] in (100, 101, 204, 304) \
+            if status[:3] in ("100", "101", "204", "304") \
                or environ['REQUEST_METHOD'] == 'HEAD':
-                if hasattr(out, 'close'): out.close()
-                out = []
+                if hasattr(body, 'close'): body.close()
+                body = []
             exc_info = environ.get('bottle.exc_info')
             if exc_info is not None:
                 del environ['bottle.exc_info']
-            start_response(response.status_line, response.headerlist, exc_info)
-            return out
+            start_response(status, headerlist, exc_info)
+            return body
         except (KeyboardInterrupt, SystemExit, MemoryError):
             raise
         except Exception as E:
-            _try_close(out)
+            _try_close(body)
             if not self.catchall: raise
             err = '<h1>Critical error while processing request: %s</h1>' \
                   % html_escape(environ.get('PATH_INFO', '/'))
