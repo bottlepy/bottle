@@ -13,7 +13,7 @@ advisory or send an email to security@defnull.de instead.
 ## Licensing
 
 All contributions must be licensed according to the project's license conditions, or
-as public domain. You grant the current and future project owners an unremovable
+as public domain. You grant the current and future project owners an irrevocable
 permission to re-license your contributions under a different OSI approved license
 in the future.
 
