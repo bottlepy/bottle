@@ -1,9 +1,17 @@
 name: Run Tests
 on: [push, pull_request, workflow_call]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       max-parallel: 6
       matrix:
@@ -15,6 +23,8 @@ jobs:
           - "3.13"
     steps:
     - uses: actions/checkout@v4
+      with:
+        fetch-depth: 1
     - uses: actions/setup-python@v5
       with:
         python-version: ${{ matrix.python-version }}
