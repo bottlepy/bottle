@@ -49,6 +49,7 @@ Release 0.14 (in development)
 
 .. rubric:: Changes
 
+* ``after_request`` hooks can now change status code and cookies in addition to headers, or replace the entire response by raising :cls:`HTTPResponse`.
 * Form values, query parameters, path elements and cookies are now always decoded as `utf8` with `errors='surrogateescape'`. This is the correct approach for almost all modern web applications, but still allows applications to recover the original byte sequence if needed. This also means that ``bottle.FormsDict`` no longer re-encodes PEP-3333 `latin1` strings to `utf8` on demand (via attribute access). The ``FormsDict.getunicode()`` and ``FormsDict.decode()`` methods are deprecated and do nothing, as all values are already transcoded to `utf8`.
 
 .. rubric:: New features

@@ -68,7 +68,7 @@ if __name__ == '__main__':
 # Imports and Helpers used everywhere else #####################################
 ###############################################################################
 
-import base64, calendar, email.utils, functools, hmac, itertools, \
+import base64, codecs, calendar, email.utils, functools, hmac, itertools, \
     mimetypes, os, re, tempfile, threading, time, warnings, weakref, hashlib
 
 from types import FunctionType
@@ -88,7 +88,7 @@ import http.client as httplib
 import _thread as thread
 from urllib.parse import urljoin, SplitResult as UrlSplitResult
 from urllib.parse import urlencode, quote as urlquote, unquote as urlunquote
-from http.cookies import SimpleCookie, Morsel, CookieError
+from http.cookies import BaseCookie, Morsel, CookieError, _unquote as _cookie_unquote_legacy
 from collections.abc import MutableMapping as DictMixin
 from types import ModuleType as new_module
 import pickle
@@ -250,11 +250,11 @@ class RouteBuildError(RouteError):
 
 
 def _re_flatten(p):
-    """ Turn all capturing groups in a regular expression pattern into
+    """ Turn all symbolic groups in a regular expression pattern into
         non-capturing groups. """
     if '(' not in p:
         return p
-    return re.sub(r'(\\*)(\(\?P<[^>]+>|\((?!\?))', lambda m: m.group(0) if
+    return re.sub(r'(\\*)(\(\?P<[^>]+>)', lambda m: m.group(0) if
                   len(m.group(1)) % 2 else m.group(1) + '(?:', p)
 
 
@@ -287,8 +287,7 @@ class Router:
         #: If true, static routes are no longer checked first.
         self.strict_order = strict
         self.filters = {
-            're': lambda conf: (_re_flatten(conf or self.default_pattern),
-                                None, None),
+            're': lambda conf: (conf or self.default_pattern, None, None),
             'int': lambda conf: (r'-?\d+', int, lambda x: str(int(x))),
             'float': lambda conf: (r'-?[\d.]+', float, lambda x: str(float(x))),
             'path': lambda conf: (r'.+?', None, None)
@@ -343,7 +342,9 @@ class Router:
                 if not key:
                     key = 'anon%d' % len(anons)
                     anons.append(key)
-                pattern += '(?P<%s>%s)' % (key, mask)
+                if '(?P<' in mask:
+                    raise RouteSyntaxError(f"Route patterns must not contain symbolic groups: {mask!r}")
+                pattern += f'(?P<{key}>{mask})'
                 keys.append(key)
                 if in_filter: filters.append((key, in_filter))
                 builder.append((key, out_filter or str))
@@ -403,16 +404,18 @@ class Router:
         self._compile(method)
 
     def _compile(self, method):
+        """ Compile dynamic routes into larger mega-patterns to speed up matching """
         all_rules = self.dyna_routes[method]
         comborules = self.dyna_regexes[method] = []
-        maxgroups = self._MAX_GROUPS_PER_PATTERN
-        for x in range(0, len(all_rules), maxgroups):
-            some = all_rules[x:x + maxgroups]
-            combined = (flatpat for (_, flatpat, _, _) in some)
-            combined = '|'.join('(^%s$)' % flatpat for flatpat in combined)
-            combined = re.compile(combined).match
-            rules = [(target, getargs) for (_, _, target, getargs) in some]
-            comborules.append((combined, rules))
+        for x in range(0, len(all_rules), self._MAX_GROUPS_PER_PATTERN):
+            patterns, rules, groupcount = [], {}, 1
+            for name, flatpat, target, getargs in all_rules[x:x + self._MAX_GROUPS_PER_PATTERN]:
+                patterns.append(f'({flatpat})')
+                # Index route details by the expected lastindex of the mega-pattern match
+                rules[groupcount] = (target, getargs)
+                groupcount += re.compile(flatpat).groups + 1
+            # Combine flattened route patterns into a single mega-pattern
+            comborules.append((re.compile(f"^(?:{'|'.join(patterns)})$").match, rules))
 
     def build(self, _name, *anons, **query):
         """ Build an URL by filling the wildcards in a rule. """
@@ -441,7 +444,7 @@ class Router:
             elif (dyna_rules := self.dyna_regexes.get(method)):
                 for combined, rules in dyna_rules:
                     if match := combined(path):
-                        target, getargs = rules[match.lastindex - 1]
+                        target, getargs = rules[match.lastindex]
                         return target, getargs(path) if getargs else {}
 
         # No matching route found. Collect alternative methods for 405 response
@@ -643,7 +646,9 @@ class Bottle:
                 Executed once before each request. The request context is
                 available, but no routing has happened yet.
             after_request
-                Executed once after each request regardless of its outcome.
+                Executed once after each request, even if the request failed. You can
+                change :data:`response` status, headers or cookies here, or raise
+                :class:`HTTPResponse` to completely replace the response.
             app_reset
                 Called whenever :meth:`Bottle.reset` is called.
         """
@@ -742,10 +747,11 @@ class Bottle:
 
             Plugins from the parent application are not applied to the routes
             of the mounted child application. If you need plugins in the child
-            application, install them separately.
+            application, install them separately. Hooks on child applications
+            are not triggered, install them to the root application. 
 
             While it is possible to use path wildcards within the prefix path
-            (:class:`Bottle` childs only), it is highly discouraged.
+            (:class:`Bottle` children only), it is highly discouraged.
 
             The prefix path must end with a slash. If you want to access the
             root of the child application via `/prefix` in addition to
@@ -765,7 +771,7 @@ class Bottle:
         """ Merge the routes of another :class:`Bottle` application or a list of
             :class:`Route` objects into this application. The routes keep their
             'owner', meaning that the :data:`Route.app` attribute is not
-            changed. """
+            changed. For plugin or hook behavior, see :meth:`mount`. """
         if isinstance(routes, Bottle):
             routes = routes.routes
         for route in routes:
@@ -936,7 +942,18 @@ class Bottle:
     def default_error_handler(self, res):
         return tob(template(ERROR_PAGE_TEMPLATE, e=res, template_settings=dict(name='__ERROR_PAGE_TEMPLATE')))
 
+    def _unrwap(self, out):
+        while isinstance(out, HTTPResponse):
+            out.apply(response)
+            if isinstance(out, HTTPError):
+                out = self.error_handler.get(
+                    out.status_code, self.default_error_handler
+                )(out)
+            out = out.body
+        return out
+
     def _handle(self, environ):
+        """ Handle a single request"""
         path = environ['bottle.raw_path'] = environ['PATH_INFO']
         environ['PATH_INFO'] = _wsgi_recode(path)
 
@@ -952,17 +969,14 @@ class Bottle:
                 environ['route.handle'] = route
                 environ['bottle.route'] = route
                 environ['route.url_args'] = args
-                out = route.call(**args)
+                out = self._cast(route.call(**args))
             except HTTPResponse as E:
-                out = E
+                out = self._cast(E)
             finally:
-                if isinstance(out, HTTPResponse):
-                    out.apply(response)
                 try:
                     self.trigger_hook('after_request')
                 except HTTPResponse as E:
-                    out = E
-                    out.apply(response)
+                    out = self._cast(E)
         except (KeyboardInterrupt, SystemExit, MemoryError):
             raise
         except Exception as E:
@@ -972,16 +986,17 @@ class Bottle:
             environ['wsgi.errors'].write(stacktrace)
             environ['wsgi.errors'].flush()
             environ['bottle.exc_info'] = sys.exc_info()
-            out = HTTPError(500, "Internal Server Error", E, stacktrace)
-            out.apply(response)
+            out = self._cast(HTTPError(500, "Internal Server Error", E, stacktrace))
 
-        return out
+        return response.status_line, response.headerlist, out
 
     def _cast(self, out, peek=None):
-        """ Try to convert the parameter into something WSGI compatible and set
-            correct HTTP headers when possible.
+        """ Try to convert the parameter into a WSGI compatible response body value and
+            update response HTTP headers if possible. This also unwraps and applies
+            HTTPResponse and calls error handlers for HTTPError.
+
             Support: False, bytes/bytearray, str, dict, HTTPResponse, HTTPError,
-            file-like, iterable of bytes/bytearray or str instances.
+            file-like, iterable of bytes/bytearray or str instances, and more.
         """
 
         # Empty output is done here
@@ -999,28 +1014,17 @@ class Bottle:
             response._setdefault_header('Content-Length', len(out))
             return [out]
         # HTTPError or HTTPException (recursive, because they may wrap anything)
-        # TODO: Handle these explicitly in handle() or make them iterable.
-        if isinstance(out, HTTPError):
-            out.apply(response)
-            # A natively mounted app's routes are merged into the parent's
-            # router, so an error raised inside one of them normally renders
-            # through the parent's error handlers. Prefer the error handler
-            # registered by the app that actually owns the matched route (the
-            # mounted child); fall back to ``self`` for errors with no
-            # attributable route, e.g. an unmatched URL (see issue #1205).
-            error_app = self
-            try:
-                route = request.route
-            except RuntimeError:
-                route = None
-            if route is not None and route.app is not self:
-                error_app = route.app
-            out = error_app.error_handler.get(out.status_code,
-                                              error_app.default_error_handler)(out)
-            return self._cast(out)
         if isinstance(out, HTTPResponse):
             out.apply(response)
-            return self._cast(out.body)
+            if isinstance(out, HTTPError):
+                route = request.environ.get('bottle.route')
+                owner = route.app if route else self
+                out = owner.error_handler.get(
+                    out.status_code, owner.default_error_handler
+                )(out)
+            else:
+                out = out.body
+            return self._cast(out)
 
         # File-like objects.
         if hasattr(out, 'read'):
@@ -1065,23 +1069,23 @@ class Bottle:
 
     def wsgi(self, environ, start_response):
         """ The bottle WSGI-interface. """
-        out = None
+        body = None
         try:
-            out = self._cast(self._handle(environ))
+            status, headerlist, body = self._handle(environ)
             # rfc2616 section 4.3
-            if response._status[0] in (100, 101, 204, 304) \
+            if status[:3] in ("100", "101", "204", "304") \
                or environ['REQUEST_METHOD'] == 'HEAD':
-                if hasattr(out, 'close'): out.close()
-                out = []
+                if hasattr(body, 'close'): body.close()
+                body = []
             exc_info = environ.get('bottle.exc_info')
             if exc_info is not None:
                 del environ['bottle.exc_info']
-            start_response(response.status_line, response.headerlist, exc_info)
-            return out
+            start_response(status, headerlist, exc_info)
+            return body
         except (KeyboardInterrupt, SystemExit, MemoryError):
             raise
         except Exception as E:
-            _try_close(out)
+            _try_close(body)
             if not self.catchall: raise
             err = '<h1>Critical error while processing request: %s</h1>' \
                   % html_escape(environ.get('PATH_INFO', '/'))
@@ -1176,11 +1180,17 @@ class BaseRequest:
 
     @DictProperty('environ', 'bottle.request.cookies', read_only=True)
     def cookies(self):
-        """ Cookies parsed into a :class:`FormsDict`. Signed cookies are NOT
-            decoded. Use :meth:`get_cookie` if you expect signed cookies. """
-        cookie_header = _wsgi_recode(self.environ.get('HTTP_COOKIE', ''))
-        cookies = SimpleCookie(cookie_header).values()
-        return FormsDict((c.key, c.value) for c in cookies)
+        """ Cookies parsed into a :class:`FormsDict`. Signed cookies are NOT decoded.
+            Use :meth:`get_cookie` if you expect signed cookies. Clients with broken
+            cookies are treated as if they have mo cookies at all. """
+        try:
+            cookie_header = _wsgi_recode(self.environ.get('HTTP_COOKIE', ''))
+            cookies = _QuotedCookies(cookie_header).values()
+            return FormsDict((c.key, c.value) for c in cookies)
+        except (UnicodeDecodeError, CookieError):
+            # Avoid locking out clients with invalid cookies forever, just pretend
+            # they have lost their cookies.
+            return FormsDict()
 
     def get_cookie(self, key, default=None, secret=None, digestmod=hashlib.sha256):
         """ Return the content of a cookie. To read a `Signed Cookie`, the
@@ -1600,6 +1610,29 @@ class HeaderProperty:
         del obj[self.name]
 
 
+class _QuotedCookies(BaseCookie):
+    """Pythons SimpleCookie implementation fails to deal with codepoints > 256 and follows
+    obsolete RFCs, so we replace its non-standard quoting behavior with percent-encoding."""
+
+    def value_decode(self, val):
+        if not val:
+            return "", ""
+        # Fallback for legacy quoting, remove in future versions
+        if val[0] == val[-1] == '"':
+            unquoted = _cookie_unquote_legacy(val)
+            return unquoted, urlquote(unquoted, "!#$&'*+-.^_`|~:")
+        try:
+            return urlunquote(val, errors="strict"), val
+        except UnicodeDecodeError:
+            # Fallback for legacy cookies that contain a literal % but
+            # no other character that triggered quoting.
+            return val, val
+
+    def value_encode(self, val):
+        strval = str(val)
+        return strval, urlquote(strval, "!#$&'*+-.^_`|~:")
+
+
 class BaseResponse:
     """ Storage class for a response body as well as headers and cookies.
 
@@ -1654,7 +1687,7 @@ class BaseResponse:
         copy._status = self._status
         copy._headers = dict((k, v[:]) for (k, v) in self._headers.items())
         if self._cookies:
-            cookies = copy._cookies = SimpleCookie()
+            cookies = copy._cookies = _QuotedCookies()
             for k, v in self._cookies.items():
                 cookies[k] = v.value
                 cookies[k].update(v)  # also copy cookie attributes
@@ -1749,12 +1782,13 @@ class BaseResponse:
         for name, values in headers.items():
             if name in remove: continue
             for value in values:
-                out.append((name, value if value.isascii() else value.encode('utf8', 'surrogateescape').decode('latin1')))
+                out.append((name, value if value.isascii() else value.encode('utf-8', 'surrogateescape').decode('latin1')))
         if 'Content-Type' not in headers and 'Content-Type' not in remove:
             out.append(('Content-Type', self.default_content_type))
         if self._cookies:
             for c in self._cookies.values():
-                out.append(('Set-Cookie', c.OutputString()))
+                value = c.OutputString()
+                out.append(('Set-Cookie', value if value.isascii() else value.encode('utf-8', 'surrogateescape').decode('latin1')))
         return out
 
     content_type = HeaderProperty('Content-Type')
@@ -1812,7 +1846,7 @@ class BaseResponse:
             save, not to store secret information at client side.
         """
         if not self._cookies:
-            self._cookies = SimpleCookie()
+            self._cookies = _QuotedCookies()
 
         # Monkey-patch Cookie lib to support 'SameSite' parameter
         # https://tools.ietf.org/html/draft-west-first-party-cookies-07#section-4.1
@@ -2827,7 +2861,7 @@ def static_file(filename, root,
     ims = getenv('HTTP_IF_MODIFIED_SINCE')
     if ims and not inm:
         ims = parse_date(ims.split(";")[0].strip()) or 0
-        if ims >= stats.st_mtime:
+        if ims >= int(stats.st_mtime):
             return HTTPResponse(status=304, **headers)
 
     body = '' if request.method == 'HEAD' else open(filename, 'rb')
@@ -2919,8 +2953,10 @@ _hsplit = re.compile('(?:(?:"((?:[^"\\\\]|\\\\.)*)")|([^;,=]+))([;,=]?)').findal
 
 
 def _parse_http_header(h):
-    """ Parses a typical multi-valued and parametrised HTTP header (e.g. Accept headers) and returns a list of values
-        and parameters. For non-standard or broken input, this implementation may return partial results.
+    """ Parses a typical multi-valued and parametrized HTTP header (e.g. Accept headers)
+    and returns a list of values and parameters. For non-standard or broken input, this
+    implementation may return partial results.
+
     :param h: A header string (e.g. ``text/html,text/plain;q=0.9,*/*;q=0.8``)
     :return: List of (value, params) tuples. The second element is a (possibly empty) dict.
     """
@@ -2930,8 +2966,10 @@ def _parse_http_header(h):
             parts = value.split(';')
             values.append((parts[0].strip(), {}))
             for attr in parts[1:]:
-                name, value = attr.split('=', 1)
-                values[-1][1][name.strip().lower()] = value.strip()
+                name, sep, value = attr.partition('=')
+                name = name.strip().lower()
+                if name or sep:
+                    values[-1][1][name] = value.strip() if value else ""
     else:
         lop, key, attrs = ',', None, {}
         for quoted, plain, tok in _hsplit(h):
@@ -2944,7 +2982,7 @@ def _parse_http_header(h):
                     key = value
                 else:
                     attrs[value.strip().lower()] = ''
-            elif lop == '=' and key:
+            elif lop == '=' and key is not None:
                 attrs[key.strip().lower()] = value
                 key = None
             lop = tok
@@ -2968,6 +3006,45 @@ def _lscmp(a, b):
         Runtime is not affected by length of common prefix. """
     return not sum(0 if x == y else 1
                    for x, y in zip(a, b)) and len(a) == len(b)
+
+
+# fmt: off
+#: Known-good header charsets and some common aliases mapped to their actual name
+_KNOWN_CHARSETS = {
+    alias: codecs.lookup(alias).name
+    for alias in (
+        "utf-8", "utf8",
+        "ascii", "us-ascii",
+        "iso8859-1", "iso-8859-1", "latin1", "latin-1",
+    )
+}
+
+#: Python specific charsets that should never be used by valid clients.
+_BAD_CHARSETS = {
+    "unicode-escape", "punycode", "rot-13", "raw-unicode-escape", "hex",
+    "bz2", "palmos", "undefined", "zlib", "base64", "idna", "quopri",
+    "uu", "mbcs", "oem"
+}
+# fmt: on
+
+
+def _safe_charset(charset: str, fallback=None):
+    """Return the actual name of a given charset or common alias while
+    rejecting problematic or unknown charsets."""
+    if charset == "utf-8":
+        return "utf-8"
+    known = _KNOWN_CHARSETS.get(charset.lower())
+    if known:
+        return known
+    try:
+        info = codecs.lookup(charset)
+        if info.name not in _BAD_CHARSETS:
+            return info.name
+    except LookupError:
+        pass
+    if fallback:
+        return fallback
+    raise LookupError(f"Invalid or unknown charset: {charset!r}")
 
 
 def cookie_encode(data, key, digestmod=None):
@@ -3135,7 +3212,7 @@ class _MultipartParser:
         mem_limit=2 ** 20,
         memfile_limit=2 ** 18,
         buffer_size=2 ** 16,
-        charset="latin1",
+        charset="utf-8",
     ):
         self.stream = stream
         self.boundary = boundary
@@ -3144,7 +3221,7 @@ class _MultipartParser:
         self.memfile_limit = memfile_limit
         self.mem_limit = min(mem_limit, self.disk_limit)
         self.buffer_size = min(buffer_size, self.mem_limit)
-        self.charset = charset
+        self.charset = _safe_charset(charset, "utf-8")
 
         if not boundary:
             raise MultipartError("No boundary.")
@@ -3250,7 +3327,7 @@ class _MultipartParser:
 
 
 class _MultipartPart:
-    def __init__(self, buffer_size=2 ** 16, memfile_limit=2 ** 18, charset="latin1"):
+    def __init__(self, buffer_size=2 ** 16, memfile_limit=2 ** 18, charset="utf-8"):
         self.headerlist = []
         self.headers = None
         self.file = False
@@ -3277,9 +3354,8 @@ class _MultipartPart:
 
         if not line.strip():  # blank line -> end of header segment
             self.finish_header()
-        elif line[0] in " \t" and self.headerlist:
-            name, value = self.headerlist.pop()
-            self.headerlist.append((name, value + line.strip()))
+        elif line[0] in " \t":
+            raise MultipartError("Header continuation not supported")
         else:
             if ":" not in line:
                 raise MultipartError("Syntax error in header: No colon.")
@@ -3341,8 +3417,9 @@ class _MultipartPart:
 
     @property
     def value(self):
-        """ Data decoded with the specified charset """
-        return str(self.raw, self.charset)
+        """Return the entire payload as a decoded text string.
+        Warning, this may consume a lot of memory, check :attr:`size` first."""
+        return str(self.raw, _safe_charset(self.charset, "utf-8"))
 
     @property
     def raw(self):

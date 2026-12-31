@@ -602,11 +602,20 @@ class TestResponse(unittest.TestCase):
         r = BaseResponse()
         r.set_cookie('name1', 'value', max_age=5)
         r.set_cookie('name2', 'value 2', path='/foo')
+        r.set_cookie('name3', '瓶')
         cookies = [value for name, value in r.headerlist
                    if name.title() == 'Set-Cookie']
         cookies.sort()
         self.assertEqual(cookies[0], 'name1=value; Max-Age=5')
-        self.assertEqual(cookies[1], 'name2="value 2"; Path=/foo')
+        self.assertEqual(cookies[1], 'name2=value%202; Path=/foo')
+        self.assertEqual(cookies[2], 'name3=%E7%93%B6')
+
+        # Test that those exact values are also parsed again
+        roundtrip = "; ".join(c.split(";")[0] for c in cookies)
+        crt = BaseRequest({"HTTP_COOKIE": roundtrip}).cookies
+        self.assertEqual(crt["name1"], 'value')
+        self.assertEqual(crt["name2"], 'value 2')
+        self.assertEqual(crt["name3"], '瓶')
 
     def test_set_cookie_value_long_string(self):
         r = BaseResponse()

@@ -268,7 +268,7 @@ Using hooks to handle CORS
 Hooks are useful to unconditionally do something before or after each
 request. For example, if you want to allow Cross-Origin requests for your
 entire application, instead of writing a :doc:`plugin <plugins/dev>` you can
-use hooks to add the appropiate headers::
+use hooks to add the appropriate headers::
 
     from bottle import hook, response, HTTPResponse
 
@@ -291,6 +291,10 @@ use hooks to add the appropiate headers::
     def enable_cors():
         for key, value in cors_headers.items():
            response.set_header(key, value)
+
+Hooks can also change the response status and cookies. The response body is
+already prepared at this point, so raise an :class:`HTTPResponse` if you need
+to replace the whole response, including the body.
 
 
 Using Bottle with Heroku
